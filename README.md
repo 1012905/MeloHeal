@@ -5,7 +5,7 @@
 [![在线体验](https://img.shields.io/badge/在线体验-1012905.github.io%2FMeloHeal-5B4B8A?style=flat-square&logo=githubpages&logoColor=white)](https://1012905.github.io/MeloHeal/)
 [![PWA](https://img.shields.io/badge/PWA-可安装·离线可用-FF7A6B?style=flat-square)](#-pwa-安装与离线)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-5B4B8A?style=flat-square)](LICENSE)
-[![Solid.js](https://img.shields.io/badge/Solid.js-1.9-2C4F7C?style=flat-square)](https://www.solidjs.com/)
+[![Vue](https://img.shields.io/badge/Vue-3.5-42B883?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
 [![Vite](https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vitejs.dev/)
 [![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?style=flat-square&logo=tauri&logoColor=white)](https://v2.tauri.app/)
 
@@ -147,8 +147,10 @@ npm run fonts   # scripts/fetch-fonts.py：自托管字体子集 + fonts.css
 MeloHeal/
 ├── index.html                  # 应用外壳（SEO / OG / PWA 元信息，字体与脚本入口）
 ├── src/
-│   ├── App.jsx                 # 主组件：路由、信号状态、快捷键
-│   ├── components/             # 按标签页划分的 UI 组件
+│   ├── main.js                 # 入口：createApp(App).mount("#root")
+│   ├── App.vue                 # 主组件：路由、状态、快捷键
+│   ├── context.js              # Tab 共享上下文的 inject Key
+│   ├── components/             # 按标签页划分的 UI 组件（*.vue）
 │   ├── hooks/useSongStore.js   # 响应式数据层（localStorage CRUD）
 │   ├── lib/                    # 纯函数：songs.js / i18n.js / locales
 │   ├── styles/tokens.css       # 设计 Tokens（颜色 / 间距 / 字号 / 主题）

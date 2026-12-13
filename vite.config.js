@@ -1,13 +1,14 @@
 import { defineConfig } from "vite";
-import solid from "vite-plugin-solid";
+import vue from "@vitejs/plugin-vue";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
-  // 测试（vitest）下关闭 solid-refresh HMR 运行时注入：它依赖 import.meta.hot 的虚拟模块，
-  // 在测试环境里会解析失败，导致组件测试无法 import。
-  plugins: [solid({ hot: !process.env.VITEST }), viteSingleFile()],
+  // 相对路径：构建产物可直接托管在任意子路径下
+  // （GitHub Pages 项目站点位于 /<repo>/ 而非域名根目录）
+  base: "./",
+  plugins: [vue(), viteSingleFile()],
   clearScreen: false,
 
   build: {
@@ -18,6 +19,10 @@ export default defineConfig({
       cache: true,
     },
     assetsInlineLimit: 100000000, // Inline all assets
+  },
+
+  test: {
+    environment: "jsdom",
   },
 
   server: {

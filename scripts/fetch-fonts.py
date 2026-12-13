@@ -41,7 +41,7 @@ except Exception:  # noqa: BLE001 - 老版本 Python 没有 reconfigure
 # README.md 之类的文档不渲染，收进来白白增大字体，故排除。
 CORPUS_GLOBS = [
     "src/**/*.js",
-    "src/**/*.jsx",
+    "src/**/*.vue",
     "src/**/*.json",
     "index.html",
 ]

@@ -1,5 +1,5 @@
 // PWA 注册 —— 音愈时光 MeloHeal
-// 由 index.html 以 <script type="module"> 引入（与 src/index.jsx 解耦）。
+// 由 index.html 以 <script type="module"> 引入（与 src/main.js 解耦）。
 //
 // 职责只有一件事：在「安全的浏览器环境」里注册 public/sw.js。
 //   · Tauri 桌面端跳过：tauri:// 协议下没有 Service Worker，且不需要离线缓存；
