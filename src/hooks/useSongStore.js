@@ -255,15 +255,19 @@ export default function useSongStore() {
     const plan = planImport(names, songs.value, { decisions: bucket });
     // 一次性入库，替代逐首 addSong 导致的 N 次数组复制 + N 次 deep watch 落盘
     const added = addSongs(plan.fresh.map((f) => f.name));
-    const tempToReal = new Map(plan.fresh.map((f, i) => [f.tempId, added[i]?.id]));
-    const resolveId = (id) => (id && tempToReal.has(id) ? tempToReal.get(id) : id);
+    const tempToSong = new Map(plan.fresh.map((f, i) => [f.tempId, added[i]]));
+    const resolveId = (id) => (id && tempToSong.has(id) ? tempToSong.get(id)?.id : id);
     const autoMerged = plan.autoMerged.map((m) => ({ ...m, canonicalId: resolveId(m.canonicalId) }));
     return {
       added,
       skipped: autoMerged.length,
       merged: autoMerged.length,
       review: plan.review.map((r) => ({ ...r, canonicalId: resolveId(r.canonicalId), inputHash })),
-      audit: plan.audit.map((a) => ({ ...a, canonicalId: resolveId(a.canonicalId) })),
+      audit: plan.audit.map((a) => ({
+        ...a,
+        canonicalId: resolveId(a.canonicalId),
+        canonicalName: a.canonicalName || tempToSong.get(a.canonicalId)?.name || null,
+      })),
       inputHash,
     };
   }

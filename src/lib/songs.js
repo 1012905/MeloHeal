@@ -427,7 +427,7 @@ export function planImport(names, existing = [], options = {}) {
 
     if (pendingByKey.has(key)) {
       const item = pendingByKey.get(key);
-      audit.push({ rawLineNo, name, canonicalId: item.canonicalId, action: "review" });
+      audit.push({ rawLineNo, name, canonicalId: item.canonicalId, canonicalName: item.name, action: "review" });
       continue;
     }
 
@@ -440,7 +440,7 @@ export function planImport(names, existing = [], options = {}) {
     // L0/L1 自动合并；已有的 merge 决策同样复用
     if (canMerge && (res.level === "L0" || res.level === "L1" || saved === "merge")) {
       autoMerged.push({ name, rawLineNo, canonicalId: best.id, level: res.level, pairKey });
-      audit.push({ rawLineNo, name, canonicalId: best.id, action: "merge" });
+      audit.push({ rawLineNo, name, canonicalId: best.id, canonicalName: best.name, action: "merge" });
       continue;
     }
     // 已决策为保留 / 跳过：不再进复核
@@ -448,7 +448,7 @@ export function planImport(names, existing = [], options = {}) {
       const tempId = `tmp${++seq}`;
       indexAdd(index, { id: tempId, name });
       fresh.push({ name, rawLineNo, tempId, canonicalId: null, action: saved });
-      audit.push({ rawLineNo, name, canonicalId: tempId, action: saved });
+      audit.push({ rawLineNo, name, canonicalId: tempId, canonicalName: name, action: saved });
       continue;
     }
     // L4/L5 进复核队列，待用户决策
@@ -459,14 +459,14 @@ export function planImport(names, existing = [], options = {}) {
       };
       review.push(item);
       pendingByKey.set(key, item);
-      audit.push({ rawLineNo, name, canonicalId: null, action: "review" });
+      audit.push({ rawLineNo, name, canonicalId: null, canonicalName: null, action: "review" });
       continue;
     }
     // L2/L3/L6 保留独立曲目，绝不自动合并
     const tempId = `tmp${++seq}`;
     indexAdd(index, { id: tempId, name });
     fresh.push({ name, rawLineNo, tempId, canonicalId: null, action: "keep" });
-    audit.push({ rawLineNo, name, canonicalId: tempId, action: "fresh" });
+    audit.push({ rawLineNo, name, canonicalId: tempId, canonicalName: name, action: "fresh" });
   }
   return { autoMerged, fresh, review, audit };
 }

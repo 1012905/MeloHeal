@@ -107,6 +107,7 @@ const duplicateWarnings = ref([]);
 const addCreatedId = ref(null);
 const reviewQueue = ref([]);
 const importAudit = ref([]);
+const showAllAudit = ref(false);
 const importSummary = ref({ added: 0, merged: 0, review: 0 });
 const showImportConfirm = ref(false);
 const randomFilters = ref({ category: "", language: "" });
@@ -176,6 +177,7 @@ const presentImportResult = (res) => {
   showToast(importToast(added.length, merged, review.length), "success");
   reviewQueue.value = review;
   importAudit.value = audit || [];
+  showAllAudit.value = false;
   importSummary.value = { added: added.length, merged, review: review.length };
   if (review.length > 0 || merged > 0) showImportConfirm.value = true;
 };
@@ -184,6 +186,7 @@ const closeImportConfirm = () => {
   showImportConfirm.value = false;
   reviewQueue.value = [];
   importAudit.value = [];
+  showAllAudit.value = false;
 };
 
 const handleReviewAction = (item, action) => {
@@ -192,8 +195,21 @@ const handleReviewAction = (item, action) => {
   if (action === "keep") showToast(t(lang.value, "saved"), "success");
 };
 
+// 默认只列「合并 / 待复核 / 跳过」等需要核对的行，普通新增行可一键展开
+const auditFocus = computed(() => importAudit.value.filter((a) => a.action !== "fresh"));
+const visibleAudit = computed(() => showAllAudit.value ? importAudit.value : auditFocus.value);
+const AUDIT_ACTION_KEYS = {
+  merge: "auditActionMerge",
+  fresh: "auditActionFresh",
+  review: "auditActionReview",
+  split: "auditActionSplit",
+  keep: "auditActionKeep",
+};
+const auditAction = (a) => t(lang.value, AUDIT_ACTION_KEYS[a.action] || "auditActionFresh");
 const auditTarget = (a) =>
-  a.canonicalId || t(lang.value, a.action === "review" ? "importPending" : "skip");
+  a.canonicalName
+    ? `${a.canonicalName}${a.canonicalId ? ` (${a.canonicalId})` : ""}`
+    : t(lang.value, a.action === "review" ? "importPending" : "skip");
 
 const handleBatchImport = () => {
   // 与 TXT 导入同一套 music.txt 解析规则（跳过表头、遇统计行停止），保留原始行号
@@ -456,11 +472,18 @@ const navTabs = ["songs", "playlists", "random", "stats", "settings"];
           </div>
           <details v-if="importAudit.length" class="audit-details">
             <summary>{{ t(lang, "importAudit") }}</summary>
-            <ul class="audit-list">
-              <li v-for="(a, i) in importAudit" :key="i">
-                <code>#{{ a.rawLineNo ?? "-" }}</code> {{ a.name }} → {{ auditTarget(a) }}
+            <button v-if="importAudit.length > auditFocus.length" type="button" class="audit-toggle-btn"
+              @click="showAllAudit = !showAllAudit">
+              {{ showAllAudit ? t(lang, "auditOnlyChanges") : t(lang, "auditShowAll", importAudit.length - auditFocus.length) }}
+            </button>
+            <ul v-if="visibleAudit.length" class="audit-list">
+              <li v-for="(a, i) in visibleAudit" :key="i">
+                <code>#{{ a.rawLineNo ?? "-" }}</code>
+                <span class="audit-action" :class="`audit-action-${a.action}`">{{ auditAction(a) }}</span>
+                {{ a.name }} → {{ auditTarget(a) }}
               </li>
             </ul>
+            <p v-else class="audit-empty">{{ t(lang, "auditNoChanges") }}</p>
           </details>
         </div>
       </div>

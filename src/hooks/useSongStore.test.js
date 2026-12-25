@@ -45,10 +45,16 @@ describe("useSongStore 导入清洗链路", () => {
     expect(res.review).toHaveLength(1);
     expect(res.review[0].name).toBe("See Tình");
     expect(["L4", "L5"]).toContain(res.review[0].level);
-    // 行号 → canonicalId 映射
-    expect(res.audit.find((a) => a.rawLineNo === 3).canonicalId).toBe("s1");
-    expect(res.audit.find((a) => a.rawLineNo === 4).canonicalId).toBe(res.added[0].id);
-    expect(res.audit.find((a) => a.rawLineNo === 6).canonicalId).toBeNull(); // 待复核
+    // 行号 → canonicalId / canonicalName / action 映射
+    expect(res.audit.find((a) => a.rawLineNo === 3)).toMatchObject({
+      canonicalId: "s1", canonicalName: "NEVADA", action: "merge",
+    });
+    expect(res.audit.find((a) => a.rawLineNo === 4)).toMatchObject({
+      canonicalId: res.added[0].id, canonicalName: "白鸽乌鸦相爱的戏码 (降速调0.9X)", action: "fresh",
+    });
+    expect(res.audit.find((a) => a.rawLineNo === 6)).toMatchObject({
+      canonicalId: null, canonicalName: null, action: "review",
+    });
   });
 
   it("复核决策落库后，重复导入同一份歌单不再反复弹窗", async () => {
