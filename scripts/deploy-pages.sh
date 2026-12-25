@@ -62,6 +62,12 @@ echo "▸ 构建（npm run build → dist/）"
 rm -rf dist
 npm run build
 
+# 每次部署注入唯一版本号，自动失效旧 Service Worker 缓存（与 CI 保持一致）
+BUILD_ID="$(git rev-parse --short HEAD)-$(date +%Y%m%d%H%M%S)"
+sed -i.bak "s/const VERSION = 'meloheal-v[^']*'/const VERSION = 'meloheal-${BUILD_ID}'/" dist/sw.js
+rm -f dist/sw.js.bak
+echo "  ✓ SW 版本：meloheal-${BUILD_ID}"
+
 # ── 4. 产物校验：PWA 资源齐全 + 应用外壳零外部资源 ─────────────────────────
 echo "▸ 校验产物"
 MISSING=0

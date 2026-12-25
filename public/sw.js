@@ -11,7 +11,8 @@
      · 其他同源  stale-while-revalidate（先给缓存，再后台更新）
      · activate  清理上一版本缓存 + clients.claim()
 
-   ⚠ 发布新版本时请 bump 下面的 VERSION，否则浏览器不会更新旧缓存。
+   ⚠ 部署时 CI / scripts/deploy-pages.sh 会自动把 VERSION 替换为唯一构建号，
+     本地开发保留默认值即可，无需手动 bump。
    ========================================================================== */
 
 const VERSION = 'meloheal-v2';

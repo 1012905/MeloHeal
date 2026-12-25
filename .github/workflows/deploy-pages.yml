@@ -10,6 +10,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  release:
+    types: [published]
   workflow_dispatch:
 
 # GITHUB_TOKEN 最小权限：读仓库 + 写 Pages + OIDC 令牌
@@ -45,6 +47,14 @@ jobs:
 
       - name: 构建前端产物
         run: npm run build
+
+      # 每次部署自动注入唯一版本号，使旧 Service Worker 及其缓存失效，
+      # 避免 GitHub Pages 的 HTTP 缓存导致用户仍看到上一版界面
+      - name: 注入 Service Worker 部署版本号
+        run: |
+          BUILD_ID="${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+          sed -i "s/const VERSION = 'meloheal-v[^']*'/const VERSION = 'meloheal-${BUILD_ID}'/" dist/sw.js
+          grep "const VERSION" dist/sw.js
 
       - name: 校验产物（PWA 资源齐全、无外部 CDN）
         run: |
