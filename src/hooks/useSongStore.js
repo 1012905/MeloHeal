@@ -1,6 +1,6 @@
 /**
  * MeloHeal song store — reactive data layer wrapping localStorage
- * Songs, playlists, recent picks, and deleted songs are managed as Vue refs.
+ * Songs, playlists, recent picks, deleted songs, and dedup decisions are managed as Vue refs.
  * All CRUD operations are exposed via the returned object.
  *
  * 返回值用 reactive() 包一层：内部仍是 ref，但消费方写 store.songs 直接拿到数组
@@ -9,7 +9,17 @@
  */
 
 import { ref, reactive, watch } from "vue";
-import { detectLanguage, normalizeForCompare, findSimilar, normalizeTitle, parseSongs, toUniqueTitles, buildOutputText, splitNewTitles } from "../lib/songs.js";
+import {
+  detectLanguage,
+  buildOutputText,
+  parseSongsWithLineNo,
+  planImport,
+  buildIndex,
+  indexAdd,
+  classifyDuplicate,
+  makePairKey,
+  hashInput,
+} from "../lib/songs.js";
 
 /* ── helpers ── */
 let _idCounter = Date.now();
@@ -28,12 +38,15 @@ const SONGS_KEY = "mh-songs";
 const PLAYLISTS_KEY = "mh-playlists";
 const RECENT_PICKS_KEY = "mh-recent-picks";
 const DELETED_KEY = "mh-deleted";
+const DECISIONS_KEY = "mh-decisions";
 
 export default function useSongStore() {
   const songs = ref(loadJSON(SONGS_KEY, []));
   const playlists = ref(loadJSON(PLAYLISTS_KEY, getDefaultPlaylists()));
   const recentPicks = ref(loadJSON(RECENT_PICKS_KEY, []));
   const deletedSongs = ref(loadJSON(DELETED_KEY, []));
+  // { [inputHash]: { [pairKey]: "merge" | "keep" | "split" } }
+  const decisions = ref(loadJSON(DECISIONS_KEY, {}));
 
   // persist on change
   // immediate: true 对齐 Solid 的 createEffect —— 首帧就跑一次，
@@ -42,6 +55,7 @@ export default function useSongStore() {
   watch(playlists, (v) => saveJSON(PLAYLISTS_KEY, v), { deep: true, immediate: true });
   watch(recentPicks, (v) => saveJSON(RECENT_PICKS_KEY, v), { deep: true, immediate: true });
   watch(deletedSongs, (v) => saveJSON(DELETED_KEY, v), { deep: true, immediate: true });
+  watch(decisions, (v) => saveJSON(DECISIONS_KEY, v), { deep: true, immediate: true });
 
   // ── defaults ──
   function getDefaultPlaylists() {
@@ -50,36 +64,34 @@ export default function useSongStore() {
 
   // ── song CRUD ──
   function addSong(name, overrides = {}) {
-    const now = Date.now();
-    const song = {
-      id: uid(),
-      name: name.trim(),
-      category: overrides.category || "",
-      language: overrides.language || detectLanguage(name),
-      favorite: overrides.favorite || false,
-
-      tags: overrides.tags || [],
-      createdAt: now,
-      updatedAt: now,
-    };
-    songs.value = [...songs.value, song];
-    // Add to All Songs playlist
-    playlists.value = playlists.value.map((p) =>
-      p.id === "default" ? { ...p, songIds: [...p.songIds, song.id] } : p
-    );
-    return song;
+    return addSongs([name], overrides)[0] || null;
   }
 
+  /** 批量事务化写入：一次性构造新 songs / playlists 数组后各赋值一次 */
   function addSongs(names, overrides = {}) {
-    const added = [];
-    for (const name of names) {
-      const trimmed = name.trim();
-      if (trimmed) {
-        const s = addSong(trimmed, overrides);
-        added.push(s);
-      }
+    const now = Date.now();
+    const created = [];
+    for (const name of names || []) {
+      const trimmed = String(name ?? "").trim();
+      if (!trimmed) continue;
+      created.push({
+        id: uid(),
+        name: trimmed,
+        category: overrides.category || "",
+        language: overrides.language || detectLanguage(trimmed),
+        favorite: overrides.favorite || false,
+        tags: overrides.tags || [],
+        createdAt: now,
+        updatedAt: now,
+      });
     }
-    return added;
+    if (created.length === 0) return [];
+    const ids = created.map((s) => s.id);
+    songs.value = [...songs.value, ...created];
+    playlists.value = playlists.value.map((p) =>
+      p.id === "default" ? { ...p, songIds: [...p.songIds, ...ids] } : p
+    );
+    return created;
   }
 
   function updateSong(id, updates) {
@@ -227,62 +239,105 @@ export default function useSongStore() {
   }
 
   // ── import/export（music.txt 格式，与 SongProcessing.html 保持一致） ──
-  // 导出：表头"歌名" + 空行 + 歌名列表 + 5 个空行 + 统计行，标题按规则归一化
+  // 导出原文，不做 Title Case（比较层与展示层分离）
   function exportTxt() {
-    return buildOutputText(songs.value.map((s) => normalizeTitle(s.name)));
+    return buildOutputText(songs.value.map((s) => s.name));
   }
 
-  // 导入歌名：先做库内查重（规范化精确匹配，已存在的跳过），再入库
-  // 返回 { added, skipped }，供 UI 提示"导入 N 首、跳过 M 首"
-  function importSongs(names) {
-    const { fresh, skipped } = splitNewTitles(names, songs.value);
-    const added = addSongs(fresh);
-    return { added, skipped };
+  /**
+   * 统一导入入口：parseTitle → classifyDuplicate（索引增量更新）→ 事务化入库
+   * @param names 字符串数组，或 { name, rawLineNo } 数组（带原始行号供审计）
+   * @returns {{ added: object[], skipped: number, merged: number, review: object[], audit: object[], inputHash: string }}
+   */
+  function importSongs(names, options = {}) {
+    const inputHash = options.inputHash || hashInput(names);
+    const bucket = decisions.value[inputHash] || {};
+    const plan = planImport(names, songs.value, { decisions: bucket });
+    // 一次性入库，替代逐首 addSong 导致的 N 次数组复制 + N 次 deep watch 落盘
+    const added = addSongs(plan.fresh.map((f) => f.name));
+    const tempToReal = new Map(plan.fresh.map((f, i) => [f.tempId, added[i]?.id]));
+    const resolveId = (id) => (id && tempToReal.has(id) ? tempToReal.get(id) : id);
+    const autoMerged = plan.autoMerged.map((m) => ({ ...m, canonicalId: resolveId(m.canonicalId) }));
+    return {
+      added,
+      skipped: autoMerged.length,
+      merged: autoMerged.length,
+      review: plan.review.map((r) => ({ ...r, canonicalId: resolveId(r.canonicalId), inputHash })),
+      audit: plan.audit.map((a) => ({ ...a, canonicalId: resolveId(a.canonicalId) })),
+      inputHash,
+    };
   }
 
-  // TXT 导入：跳过表头/空行、遇到统计行停止、归一化并去重，最后与库内查重
+  // TXT 导入：跳过表头/空行、遇到统计行停止，保留行号供审计
   function importTxt(text) {
-    return importSongs(toUniqueTitles(parseSongs(text)));
+    return importSongs(parseSongsWithLineNo(text));
+  }
+
+  /** 复核卡片决策落库：merge 复用已有 ID，keep 新增曲目，split 跳过本条 */
+  function resolveReview(item, action) {
+    if (!["merge", "keep", "split"].includes(action)) return null;
+    const hash = item.inputHash;
+    const pairKey = item.pairKey || makePairKey(item.name, item.candidates?.[0]?.name || "");
+    if (pairKey) {
+      decisions.value = {
+        ...decisions.value,
+        [hash]: { ...(decisions.value[hash] || {}), [pairKey]: action },
+      };
+    }
+    return action === "keep" ? addSong(item.name) : null;
   }
 
   function exportJson() {
     return JSON.stringify({ songs: songs.value, playlists: playlists.value }, null, 2);
   }
 
+  /** JSON 备份恢复：只允许 L0/L1 自动合并，其余一律新建 ID，不丢数据 */
   function importJson(jsonStr) {
     try {
       const data = JSON.parse(jsonStr);
+      if (!data || typeof data !== "object") return null;
       const idMap = {};
-      if (data.songs) {
+      const newSongs = [];
+      const now = Date.now();
+      let merged = 0;
+      const index = buildIndex(songs.value);
+      if (Array.isArray(data.songs)) {
         for (const s of data.songs) {
-          const similar = findSimilar(s.name, songs.value);
-          if (similar.length > 0) {
-            // 已有同名歌曲，映射到现有 ID
-            idMap[s.id] = similar[0].match.id;
-          } else {
-            const newId = uid();
-            idMap[s.id] = newId;
-            songs.value = [...songs.value, { ...s, id: newId, createdAt: Date.now(), updatedAt: Date.now() }];
+          const name = String(s?.name ?? "").trim();
+          if (!name) continue;
+          const res = classifyDuplicate(name, index);
+          const best = res.candidates[0] || null;
+          if (best && best.id != null && (res.level === "L0" || res.level === "L1")) {
+            idMap[s.id] = best.id;
+            merged++;
+            continue;
           }
+          const newId = uid();
+          idMap[s.id] = newId;
+          const song = { ...s, id: newId, name, createdAt: s.createdAt || now, updatedAt: now };
+          newSongs.push(song);
+          indexAdd(index, song);
         }
       }
-      if (data.playlists) {
+      const newPlaylists = [];
+      if (Array.isArray(data.playlists)) {
         for (const pl of data.playlists) {
-          if (!playlists.value.find((p) => p.name === pl.name)) {
-            const newPlId = uid();
-            const mappedSongIds = (pl.songIds || []).map((id) => idMap[id]).filter(Boolean);
-            playlists.value = [...playlists.value, { ...pl, id: newPlId, songIds: mappedSongIds }];
-          }
+          if (playlists.value.some((p) => p.name === pl.name) || newPlaylists.some((p) => p.name === pl.name)) continue;
+          const mappedSongIds = (pl.songIds || []).map((id) => idMap[id]).filter(Boolean);
+          newPlaylists.push({ ...pl, id: uid(), songIds: mappedSongIds });
         }
       }
-      return true;
-    } catch { return false; }
+      // 事务化：数组只各赋值一次
+      if (newSongs.length) songs.value = [...songs.value, ...newSongs];
+      if (newPlaylists.length) playlists.value = [...playlists.value, ...newPlaylists];
+      return { added: newSongs, skipped: merged, merged, review: [], audit: [] };
+    } catch { return null; }
   }
 
   // ── fuzzy dedup check ──
   function checkDuplicates(name, excludeId = null) {
     const existing = excludeId ? songs.value.filter((s) => s.id !== excludeId) : songs.value;
-    return findSimilar(name, existing);
+    return classifyDuplicate(name, buildIndex(existing)).candidates;
   }
 
   // ── stats ──
@@ -329,6 +384,7 @@ export default function useSongStore() {
     playlists,
     recentPicks,
     deletedSongs,
+    decisions,
     addSong,
     addSongs,
     updateSong,
@@ -347,6 +403,7 @@ export default function useSongStore() {
     exportTxt,
     importSongs,
     importTxt,
+    resolveReview,
     exportJson,
     importJson,
     checkDuplicates,

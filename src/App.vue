@@ -15,7 +15,7 @@ import TabIcon from "./components/TabIcon.vue";
 import SkeletonPage from "./components/Skeleton.vue";
 import useSongStore from "./hooks/useSongStore.js";
 import { t, getSystemLang } from "./lib/i18n.js";
-import { parseSongs, toUniqueTitles } from "./lib/songs.js";
+import { parseSongsWithLineNo } from "./lib/songs.js";
 import { stripEmoji } from "./components/display.js";
 import { APP_CTX_KEY } from "./context.js";
 
@@ -105,6 +105,10 @@ const toastMsg = ref("");
 const toastType = ref("info");
 const duplicateWarnings = ref([]);
 const addCreatedId = ref(null);
+const reviewQueue = ref([]);
+const importAudit = ref([]);
+const importSummary = ref({ added: 0, merged: 0, review: 0 });
+const showImportConfirm = ref(false);
 const randomFilters = ref({ category: "", language: "" });
 const randomResult = ref(null);
 const randomAnimating = ref(false);
@@ -162,20 +166,43 @@ const handleDeleteSelected = () => {
   showToast(t(lang.value, "deleted"), "warning");
 };
 
-/** 导入提示：跳过库内重复时额外提示跳过数量 */
-const importToast = (count, skipped) =>
-  skipped > 0
-    ? t(lang.value, "importSkipped", count, skipped)
-    : t(lang.value, "importSuccess", count);
+/** 导入提示：导入 N 首 / 自动合并 M 首 / 待复核 K 首 */
+const importToast = (added, merged, review) =>
+  t(lang.value, "importSummary", added, merged, review);
+
+/** 展示导入结果：有待复核或自动合并时打开确认弹窗，可展开查看行号映射 */
+const presentImportResult = (res) => {
+  const { added, merged, review, audit } = res;
+  showToast(importToast(added.length, merged, review.length), "success");
+  reviewQueue.value = review;
+  importAudit.value = audit || [];
+  importSummary.value = { added: added.length, merged, review: review.length };
+  if (review.length > 0 || merged > 0) showImportConfirm.value = true;
+};
+
+const closeImportConfirm = () => {
+  showImportConfirm.value = false;
+  reviewQueue.value = [];
+  importAudit.value = [];
+};
+
+const handleReviewAction = (item, action) => {
+  store.resolveReview(item, action);
+  reviewQueue.value = reviewQueue.value.filter((r) => r !== item);
+  if (action === "keep") showToast(t(lang.value, "saved"), "success");
+};
+
+const auditTarget = (a) =>
+  a.canonicalId || t(lang.value, a.action === "review" ? "importPending" : "skip");
 
 const handleBatchImport = () => {
-  // 与 TXT 导入同一套 music.txt 解析规则（跳过表头、遇统计行停止、归一化去重）
-  const lines = toUniqueTitles(parseSongs(batchText.value));
+  // 与 TXT 导入同一套 music.txt 解析规则（跳过表头、遇统计行停止），保留原始行号
+  const lines = parseSongsWithLineNo(batchText.value);
   if (lines.length === 0) return;
-  const { added, skipped } = store.importSongs(lines);
+  const res = store.importSongs(lines);
   batchText.value = "";
   showBatchModal.value = false;
-  showToast(importToast(added.length, skipped), "success");
+  presentImportResult(res);
 };
 
 /** 批量导入弹窗关闭：连同输入内容一起清空（与 Solid 版三处关闭逻辑一致） */
@@ -213,8 +240,7 @@ const handleImportTxt = () => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const { added, skipped } = store.importTxt(ev.target.result);
-      showToast(importToast(added.length, skipped), "success");
+      presentImportResult(store.importTxt(ev.target.result));
     };
     reader.readAsText(file);
   };
@@ -229,8 +255,12 @@ const handleImportJson = () => {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
-      const ok = store.importJson(ev.target.result);
-      showToast(ok ? t(lang.value, "saved") : t(lang.value, "importFailed"), ok ? "success" : "warning");
+      const res = store.importJson(ev.target.result);
+      if (!res) {
+        showToast(t(lang.value, "importFailed"), "warning");
+        return;
+      }
+      showToast(importToast(res.added.length, res.merged, res.review.length), "success");
     };
     reader.readAsText(file);
   };
@@ -391,6 +421,47 @@ const navTabs = ["songs", "playlists", "random", "stats", "settings"];
             <button class="btn-primary" @click="handleBatchImport">{{ t(lang, "importBtn") }}</button>
             <button class="glass-btn" @click="closeBatchModal">{{ t(lang, "cancel") }}</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── 导入结果确认 / 疑似重复复核 ── -->
+    <div v-if="showImportConfirm" class="modal-overlay" style="display:flex;" @click.self="closeImportConfirm">
+      <div class="modal-card glass-panel">
+        <div class="modal-header">
+          <span class="modal-title">{{ t(lang, "importReviewTitle") }}</span>
+          <button class="modal-close-btn" @click="closeImportConfirm">
+            <svg width="18" height="18" viewBox="0 0 18 18"><path d="M4 4L14 14M14 4L4 14" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="import-summary">
+            {{ t(lang, "importSummary", importSummary.added, importSummary.merged, importSummary.review) }}
+          </p>
+          <div v-if="reviewQueue.length" class="review-list">
+            <div v-for="item in reviewQueue" :key="item.pairKey || item.name" class="review-card">
+              <div class="review-card-head">
+                <strong>{{ item.name }}</strong>
+                <span class="review-level">{{ t(lang, "reviewReason" + item.level) }}</span>
+              </div>
+              <div v-if="item.candidates[0]" class="review-card-cand">
+                ≈ {{ item.candidates[0].name }} · {{ Math.round(item.confidence * 100) }}%
+              </div>
+              <div class="btn-row">
+                <button class="btn-primary" @click="handleReviewAction(item, 'merge')">{{ t(lang, "merge") }}</button>
+                <button class="glass-btn" @click="handleReviewAction(item, 'keep')">{{ t(lang, "keep") }}</button>
+                <button class="glass-btn" @click="handleReviewAction(item, 'split')">{{ t(lang, "skip") }}</button>
+              </div>
+            </div>
+          </div>
+          <details v-if="importAudit.length" class="audit-details">
+            <summary>{{ t(lang, "importAudit") }}</summary>
+            <ul class="audit-list">
+              <li v-for="(a, i) in importAudit" :key="i">
+                <code>#{{ a.rawLineNo ?? "-" }}</code> {{ a.name }} → {{ auditTarget(a) }}
+              </li>
+            </ul>
+          </details>
         </div>
       </div>
     </div>
