@@ -14,7 +14,7 @@
    ⚠ 发布新版本时请 bump 下面的 VERSION，否则浏览器不会更新旧缓存。
    ========================================================================== */
 
-const VERSION = 'meloheal-v1';
+const VERSION = 'meloheal-v2';
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 
